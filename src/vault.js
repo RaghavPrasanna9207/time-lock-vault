@@ -114,3 +114,9 @@ export async function decrypt(vault, key) {
   );
   return new Uint8Array(plaintext);
 }
+
+/** SHA-256 over every field. Compare it with the ID you asked for before solving. */
+export async function vaultId({ N, a, t, Ck, nonce, ciphertext }) {
+  const fields = JSON.stringify([N, a, t, Ck, nonce, ciphertext]);
+  return toHex(new Uint8Array(await subtle.digest("SHA-256", new TextEncoder().encode(fields))));
+}

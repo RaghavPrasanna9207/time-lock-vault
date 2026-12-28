@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { decrypt, seal, solve } from "./vault.js";
+import { decrypt, seal, solve, vaultId } from "./vault.js";
 
 // Above 2048, so that 2^T exceeds φ(N) and the shortcut has to reduce it.
 const T = 5000;
@@ -62,4 +62,13 @@ test("malformed vaults are rejected before solving", async () => {
     await assert.rejects(solve({ ...vault, ...change }), /Malformed vault|t must be/);
   }
   await assert.rejects(seal(secret, 0), /t must be/);
+});
+
+test("the vault ID changes when any field changes", async () => {
+  const id = await vaultId(vault);
+  assert.equal(await vaultId(JSON.parse(JSON.stringify(vault))), id);
+  for (const field of Object.keys(vault)) {
+    const value = field === "t" ? vault.t + 1 : flipBit(vault[field], 0);
+    assert.notEqual(await vaultId({ ...vault, [field]: value }), id, field);
+  }
 });
