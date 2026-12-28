@@ -10,6 +10,9 @@
   --color-tumbler: #28524a;
   --color-brass: #d9b45b;
   --color-oxide: #9c2f1f;
+  /* Chart lines. Checked for colour blindness and contrast on enamel. */
+  --color-chain: #c4932a;
+  --color-batch: #5a9bd8;
 }
 
 @layer base {

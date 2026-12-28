@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { fetchVault, storeVault } from "./api.js";
 import BitPanel from "./BitPanel.jsx";
+import BreachView from "./BreachView.jsx";
+import Layout, { ErrorMessage } from "./Layout.jsx";
 import { MAX_PAYLOAD, pack, unpack } from "./payload.js";
 import { runSolver } from "./solver.js";
 import { decrypt, seal } from "./vault.js";
@@ -25,22 +27,6 @@ function useHash() {
     return () => removeEventListener("hashchange", update);
   }, []);
   return hash;
-}
-
-function ErrorMessage({ children }) {
-  return <p role="alert" className="text-lg text-oxide">{children}</p>;
-}
-
-function Layout({ title, panel, children }) {
-  return (
-    <main className="mx-auto grid max-w-6xl gap-10 px-5 pb-16 sm:px-8 lg:grid-cols-2 lg:gap-16">
-      <div className="flex flex-col gap-7">
-        <h1 className="text-4xl leading-tight font-semibold text-balance sm:text-5xl">{title}</h1>
-        {children}
-      </div>
-      <div>{panel}</div>
-    </main>
-  );
 }
 
 function SealView({ speed }) {
@@ -265,17 +251,27 @@ export default function App() {
     return solver.stop;
   }, []);
 
-  const linkStyle = (active) => `py-1 border-b-3 ${active ? "border-enamel" : "border-transparent hover:border-enamel/40"}`;
+  const page = !hash ? "seal" : hash === "test" ? "test" : "open";
+  const link = (name, href, label) => (
+    <a
+      href={href} aria-current={page === name ? "page" : undefined}
+      className={`border-b-3 py-1 ${page === name ? "border-enamel" : "border-transparent hover:border-enamel/40"}`}
+    >
+      {label}
+    </a>
+  );
   return (
     <>
       <header className="mx-auto flex max-w-6xl flex-wrap items-baseline justify-between gap-x-8 gap-y-3 px-5 py-8 text-lg sm:px-8">
         <span className="font-semibold">Time-Lock Vault</span>
         <nav className="flex gap-6">
-          <a href="#" className={linkStyle(!hash)} aria-current={hash ? undefined : "page"}>Seal</a>
-          <a href="#open" className={linkStyle(hash)} aria-current={hash ? "page" : undefined}>Open</a>
+          {link("seal", "#", "Seal")}
+          {link("open", "#open", "Open")}
+          {link("test", "#test", "Breach test")}
         </nav>
       </header>
-      {!hash ? <SealView speed={speed} />
+      {page === "seal" ? <SealView speed={speed} />
+        : page === "test" ? <BreachView speed={speed} />
         : /^[0-9a-f]{64}$/.test(hash) ? <OpenView key={hash} id={hash} speed={speed} />
         : <FindView />}
     </>

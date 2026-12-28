@@ -95,19 +95,29 @@ export async function seal(plaintext, t) {
   };
 }
 
+/** Squares value (a BigInt) modulo N, count times in a row. */
+export function squareRepeatedly(value, count, N, onProgress) {
+  for (let done = 1; done <= count; done++) {
+    value = (value * value) % N;
+    if (onProgress && (done % 10_000 === 0 || done === count)) onProgress(done, numberToHex(value));
+  }
+  return value;
+}
+
+/** The puzzle's numbers as BigInts. */
+export const puzzle = (vault) => ({ N: BigInt("0x" + vault.N), a: BigInt("0x" + vault.a) });
+
+/** Turns the puzzle's answer b into the AES key. */
+export const unmaskKey = (vault, b) => maskKey(fromHex(vault.Ck), b);
+
 /**
  * Does the t squarings and returns the AES key. Blocks its thread, so call it in a worker.
  * onProgress gets the squarings done so far and the current value as hex.
  */
 export async function solve(vault, onProgress) {
   checkVault(vault);
-  const N = BigInt("0x" + vault.N);
-  let b = BigInt("0x" + vault.a);
-  for (let done = 1; done <= vault.t; done++) {
-    b = (b * b) % N;
-    if (onProgress && (done % 10_000 === 0 || done === vault.t)) onProgress(done, numberToHex(b));
-  }
-  return maskKey(fromHex(vault.Ck), b);
+  const { N, a } = puzzle(vault);
+  return unmaskKey(vault, squareRepeatedly(a, vault.t, N, onProgress));
 }
 
 /**
