@@ -4,8 +4,9 @@ import BitPanel from "./BitPanel.jsx";
 import BreachView from "./BreachView.jsx";
 import Layout, { ErrorMessage } from "./Layout.jsx";
 import { MAX_PAYLOAD, pack, unpack } from "./payload.js";
+import { openWithShares, splitKey } from "./shamir.js";
 import { runSolver } from "./solver.js";
-import { decrypt, seal } from "./vault.js";
+import { decrypt, random, seal } from "./vault.js";
 
 const UNITS = [["year", 31_536_000], ["day", 86_400], ["hour", 3600], ["minute", 60], ["second", 1]];
 
@@ -29,6 +30,30 @@ function useHash() {
   return hash;
 }
 
+function CopyField({ label, value }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <label className="flex flex-col gap-2 text-lg">
+      {label}
+      <span className="flex gap-3">
+        <input className="field min-w-0" readOnly value={value} onFocus={(e) => e.target.select()} />
+        <button type="button" className="button-quiet shrink-0" aria-label={`Copy ${label}`} onClick={() => navigator.clipboard.writeText(value).then(() => setCopied(true))}>
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </span>
+    </label>
+  );
+}
+
+function NumberField({ label, ...input }) {
+  return (
+    <label className="flex flex-col gap-2 text-lg">
+      {label}
+      <input className="field max-w-40 tabular-nums" type="number" required {...input} />
+    </label>
+  );
+}
+
 function SealView({ speed }) {
   const [kind, setKind] = useState("message");
   const [message, setMessage] = useState("");
@@ -36,7 +61,9 @@ function SealView({ speed }) {
   const [seconds, setSeconds] = useState("20");
   const [sealing, setSealing] = useState(false);
   const [sealed, setSealed] = useState(null);
-  const [copied, setCopied] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [total, setTotal] = useState("5");
+  const [needed, setNeeded] = useState("3");
   const [error, setError] = useState("");
 
   async function submit(event) {
@@ -48,8 +75,10 @@ function SealView({ speed }) {
         ? pack("", new TextEncoder().encode(message))
         : pack(file.name, new Uint8Array(await file.arrayBuffer()));
       if (payload.length > MAX_PAYLOAD) throw new Error("This is over the 1 MiB limit. Choose something smaller.");
-      const vault = await seal(payload, Math.max(1, Math.round(seconds * speed)));
-      setSealed({ id: await storeVault(vault), vault });
+      const key = random(32);
+      const shares = sharing ? splitKey(key, Number(needed), Number(total)) : [];
+      const vault = await seal(payload, Math.max(1, Math.round(seconds * speed)), key);
+      setSealed({ id: await storeVault(vault), vault, shares, needed });
       setMessage("");
       setFile(null);
     } catch (error) {
@@ -68,13 +97,19 @@ function SealView({ speed }) {
         <p className="text-lg">
           Keep this link, because nothing else can find the vault. The server has only the locked copy.
         </p>
-        <input className="field" readOnly aria-label="Vault link" value={vaultLink(sealed.id)} onFocus={(e) => e.target.select()} />
+        <CopyField label="Vault link" value={vaultLink(sealed.id)} />
+        {sealed.shares.length > 0 && (
+          <>
+            <p className="text-lg">
+              Give each trusted person the vault link and one of these shares. Any {sealed.needed} of them together can
+              open the vault at once. The shares aren't saved anywhere, so copy them before you leave this page.
+            </p>
+            {sealed.shares.map((share, i) => <CopyField key={share} label={`Share ${i + 1}`} value={share} />)}
+          </>
+        )}
         <div className="flex flex-wrap gap-3">
-          <button className="button" onClick={() => navigator.clipboard.writeText(vaultLink(sealed.id)).then(() => setCopied(true))}>
-            {copied ? "Copied" : "Copy link"}
-          </button>
           <a className="button-quiet" href={`#${sealed.id}`}>Open this vault</a>
-          <button className="button-quiet" onClick={() => { setSealed(null); setCopied(false); }}>Seal another</button>
+          <button className="button-quiet" onClick={() => setSealed(null)}>Seal another</button>
         </div>
       </Layout>
     );
@@ -119,6 +154,16 @@ function SealView({ speed }) {
               : "Measuring this computer's speed, which takes 5 seconds."}
           </span>
         </label>
+        <label className="flex items-center gap-2 text-lg">
+          <input type="checkbox" className="size-5 accent-enamel" checked={sharing} onChange={(e) => setSharing(e.target.checked)} />
+          Let trusted people open it early
+        </label>
+        {sharing && (
+          <div className="flex flex-wrap gap-6">
+            <NumberField label="Shares to hand out" min="2" max="10" value={total} onChange={(e) => setTotal(e.target.value)} />
+            <NumberField label="Shares needed to open" min="2" max={total} value={needed} onChange={(e) => setNeeded(e.target.value)} />
+          </div>
+        )}
         {error && <ErrorMessage>{error}</ErrorMessage>}
         <button className="button self-start" disabled={!speed || sealing}>{sealing ? "Sealing" : "Seal vault"}</button>
       </form>
@@ -155,6 +200,32 @@ function Opened({ name, content }) {
     <p className="rounded-md bg-plate p-5 text-xl wrap-anywhere whitespace-pre-wrap">
       {new TextDecoder().decode(content)}
     </p>
+  );
+}
+
+function ShareForm({ vault, onOpen }) {
+  const [error, setError] = useState("");
+  async function submit(event) {
+    event.preventDefault();
+    setError("");
+    try {
+      onOpen(await openWithShares(vault, new FormData(event.target).get("shares")));
+    } catch (error) {
+      setError(error.message);
+    }
+  }
+  return (
+    <details>
+      <summary className="cursor-pointer text-lg">Open early with shares</summary>
+      <form className="mt-4 flex flex-col gap-4" onSubmit={submit}>
+        <label className="flex flex-col gap-2 text-lg">
+          Shares, one per line
+          <textarea className="field wrap-anywhere" name="shares" rows={5} required autoComplete="off" spellCheck={false} />
+        </label>
+        {error && <ErrorMessage>{error}</ErrorMessage>}
+        <button className="button-quiet self-start">Open with shares</button>
+      </form>
+    </details>
   );
 }
 
@@ -205,13 +276,17 @@ function OpenView({ id, speed }) {
             <p>{formatCount(progress.done)} of {formatCount(vault.t)} squarings</p>
           </div>
         ) : (
-          <p>{vault ? "This is the starting number." : "The vault's number appears here once it's found."}</p>
+          <p>
+            {opened ? `None of the ${formatCount(vault.t)} squarings were needed.`
+              : vault ? "This is the starting number."
+              : "The vault's number appears here once it's found."}
+          </p>
         )}
       </BitPanel>
     }>
       {error && <ErrorMessage>{error}</ErrorMessage>}
       {!vault && !error && <p className="text-lg">Fetching the vault.</p>}
-      {vault && !progress && !error && (
+      {vault && !progress && !opened && !error && (
         <>
           <p className="text-lg">
             This takes {formatCount(vault.t)} squarings in a row
@@ -219,6 +294,7 @@ function OpenView({ id, speed }) {
             you do, and stopping loses the progress.
           </p>
           <button className="button self-start" onClick={start}>Start opening</button>
+          <ShareForm vault={vault} onOpen={(payload) => setOpened(unpack(payload))} />
         </>
       )}
       {solving && (
@@ -234,7 +310,9 @@ function OpenView({ id, speed }) {
       {opened && (
         <>
           <Opened {...opened} />
-          <p className="text-lg">Opened after {opened.seconds.toFixed(1)} seconds of squaring.</p>
+          <p className="text-lg">
+            {opened.seconds ? `Opened after ${opened.seconds.toFixed(1)} seconds of squaring.` : "Opened early with shares."}
+          </p>
         </>
       )}
     </Layout>

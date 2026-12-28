@@ -7,17 +7,17 @@ const { subtle } = crypto;
 const N_BYTES = 256;
 
 const toHex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-const fromHex = (hex) => Uint8Array.from(hex.match(/../g) ?? [], (h) => parseInt(h, 16));
-const toBigInt = (bytes) => BigInt("0x" + toHex(bytes));
+export const fromHex = (hex) => Uint8Array.from(hex.match(/../g) ?? [], (h) => parseInt(h, 16));
+export const toBigInt = (bytes) => BigInt("0x" + toHex(bytes));
 const numberToHex = (n) => n.toString(16).padStart(N_BYTES * 2, "0");
-const random = (length) => crypto.getRandomValues(new Uint8Array(length));
+export const random = (length) => crypto.getRandomValues(new Uint8Array(length));
 
 function fromBase64Url(text) {
   const binary = atob(text.replaceAll("-", "+").replaceAll("_", "/"));
   return toBigInt(Uint8Array.from(binary, (c) => c.charCodeAt(0)));
 }
 
-function modPow(base, exponent, modulus) {
+export function modPow(base, exponent, modulus) {
   let result = 1n;
   base %= modulus;
   for (; exponent > 0n; exponent >>= 1n) {
@@ -69,8 +69,11 @@ async function generatePrimes() {
   return [fromBase64Url(p), fromBase64Url(q)];
 }
 
-/** Encrypts plaintext (Uint8Array) so that opening it takes t sequential squarings. */
-export async function seal(plaintext, t) {
+/**
+ * Encrypts plaintext (Uint8Array) so that opening it takes t sequential squarings.
+ * Pass a key only to split it into shares as well. Never use one key for two vaults.
+ */
+export async function seal(plaintext, t, key = random(32)) {
   checkSquarings(t);
   const [p, q] = await generatePrimes();
   const N = p * q;
@@ -80,7 +83,6 @@ export async function seal(plaintext, t) {
   do a = toBigInt(random(N_BYTES)); while (a < 2n || a > N - 2n);
   const b = modPow(a, modPow(2n, BigInt(t), phi), N);
 
-  const key = random(32);
   const nonce = random(12);
   const encrypted = await subtle.encrypt(
     { name: "AES-GCM", iv: nonce }, await importKey(key, "encrypt"), plaintext,
