@@ -40,8 +40,8 @@ function checkSquarings(t) {
   if (!Number.isSafeInteger(t) || t < 1) throw new RangeError("t must be a positive integer");
 }
 
-// Vaults come from an untrusted server.
-function checkVault({ N, a, t, Ck, nonce, ciphertext }) {
+/** Throws if a vault from the untrusted server is malformed. */
+export function checkVault({ N, a, t, Ck, nonce, ciphertext }) {
   const isHex = (value, bytes) =>
     typeof value === "string" && value.length === bytes * 2 && /^[0-9a-f]*$/.test(value);
   checkSquarings(t);
@@ -95,13 +95,40 @@ export async function seal(plaintext, t) {
   };
 }
 
-/** Does the t squarings and returns the AES key. Blocks its thread, so call it in a worker. */
-export async function solve(vault) {
+/**
+ * Does the t squarings and returns the AES key. Blocks its thread, so call it in a worker.
+ * onProgress gets the squarings done so far and the current value as hex.
+ */
+export async function solve(vault, onProgress) {
   checkVault(vault);
   const N = BigInt("0x" + vault.N);
   let b = BigInt("0x" + vault.a);
-  for (let i = 0; i < vault.t; i++) b = (b * b) % N;
+  for (let done = 1; done <= vault.t; done++) {
+    b = (b * b) % N;
+    if (onProgress && (done % 10_000 === 0 || done === vault.t)) onProgress(done, numberToHex(b));
+  }
   return maskKey(fromHex(vault.Ck), b);
+}
+
+/**
+ * Squarings per second on this machine. Blocks its thread for the given time.
+ * Laptops triple their speed in bursts of about 2 s, so this takes the median of short samples
+ * over a longer window. A single short reading once made a 20 s vault take 54 s.
+ */
+export function measureSpeed(ms = 5000) {
+  const modulus = random(N_BYTES);
+  modulus[0] |= 0x80;
+  modulus[N_BYTES - 1] |= 1;
+  const N = toBigInt(modulus);
+  let b = toBigInt(random(N_BYTES));
+  const rates = [];
+  const end = performance.now() + ms;
+  let start;
+  while ((start = performance.now()) < end) {
+    for (let i = 0; i < 5000; i++) b = (b * b) % N;
+    rates.push(5_000_000 / (performance.now() - start));
+  }
+  return rates.sort((x, y) => x - y)[rates.length >> 1];
 }
 
 /** Returns the plaintext, or rejects if the key is wrong or the vault was altered. */

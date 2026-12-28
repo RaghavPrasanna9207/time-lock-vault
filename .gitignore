@@ -3,3 +3,6 @@ CLAUDE.md
 __pycache__/
 .pytest_cache/
 server/vaults.db
+node_modules/
+dist/
+.claude/

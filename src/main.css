@@ -1,0 +1,49 @@
+@import "tailwindcss";
+
+@theme {
+  /* DIN lettering, as on machine plates. Bahnschrift ships with Windows, so the demo works offline. */
+  --font-sans: Bahnschrift, "DIN Alternate", "Segoe UI", system-ui, sans-serif;
+  --color-steel: #dde5e0;
+  --color-plate: #f3f6f4;
+  --color-ink: #10241e;
+  --color-enamel: #16382f;
+  --color-tumbler: #28524a;
+  --color-brass: #d9b45b;
+  --color-oxide: #9c2f1f;
+}
+
+@layer base {
+  body {
+    @apply bg-steel text-ink;
+  }
+  :focus-visible {
+    @apply outline-3 outline-offset-2 outline-brass;
+  }
+  button {
+    @apply cursor-pointer disabled:cursor-default;
+  }
+  progress {
+    @apply h-3 w-full appearance-none overflow-hidden rounded-full bg-tumbler;
+  }
+  progress::-webkit-progress-bar {
+    @apply bg-tumbler;
+  }
+  progress::-webkit-progress-value {
+    @apply rounded-full bg-brass;
+  }
+  progress::-moz-progress-bar {
+    @apply rounded-full bg-brass;
+  }
+}
+
+@layer components {
+  .button {
+    @apply rounded-md bg-enamel px-5 py-3 text-lg text-plate hover:bg-tumbler disabled:opacity-50;
+  }
+  .button-quiet {
+    @apply rounded-md border-2 border-enamel px-5 py-2.5 text-lg hover:bg-plate;
+  }
+  .field {
+    @apply w-full rounded-md border-2 border-enamel/40 bg-plate px-3 py-2 text-lg focus:border-enamel;
+  }
+}
