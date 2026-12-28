@@ -1,0 +1,116 @@
+// Rivest-Shamir-Wagner time-lock vault. Runs in browsers and Node, with no dependencies.
+// A vault is { N, a, t, Ck, nonce, ciphertext }: t is a number, the rest are lowercase hex.
+// ciphertext ends with the 16-byte GCM tag.
+// ponytail: hex doubles the payload size, switch to base64 if large files matter
+
+const { subtle } = crypto;
+const N_BYTES = 256;
+
+const toHex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+const fromHex = (hex) => Uint8Array.from(hex.match(/../g) ?? [], (h) => parseInt(h, 16));
+const toBigInt = (bytes) => BigInt("0x" + toHex(bytes));
+const numberToHex = (n) => n.toString(16).padStart(N_BYTES * 2, "0");
+const random = (length) => crypto.getRandomValues(new Uint8Array(length));
+
+function fromBase64Url(text) {
+  const binary = atob(text.replaceAll("-", "+").replaceAll("_", "/"));
+  return toBigInt(Uint8Array.from(binary, (c) => c.charCodeAt(0)));
+}
+
+function modPow(base, exponent, modulus) {
+  let result = 1n;
+  base %= modulus;
+  for (; exponent > 0n; exponent >>= 1n) {
+    if (exponent & 1n) result = (result * base) % modulus;
+    base = (base * base) % modulus;
+  }
+  return result;
+}
+
+// XOR with SHA-256(b) is its own inverse, so this both masks and unmasks the AES key.
+// b is hashed as 256 big-endian bytes, leading zeros included.
+async function maskKey(key, b) {
+  const mask = new Uint8Array(await subtle.digest("SHA-256", fromHex(numberToHex(b))));
+  return key.map((byte, i) => byte ^ mask[i]);
+}
+
+const importKey = (key, usage) => subtle.importKey("raw", key, "AES-GCM", false, [usage]);
+
+function checkSquarings(t) {
+  if (!Number.isSafeInteger(t) || t < 1) throw new RangeError("t must be a positive integer");
+}
+
+// Vaults come from an untrusted server.
+function checkVault({ N, a, t, Ck, nonce, ciphertext }) {
+  const isHex = (value, bytes) =>
+    typeof value === "string" && value.length === bytes * 2 && /^[0-9a-f]*$/.test(value);
+  checkSquarings(t);
+  if (
+    !isHex(N, N_BYTES) || !isHex(a, N_BYTES) || !isHex(Ck, 32) || !isHex(nonce, 12) ||
+    !isHex(ciphertext, ciphertext?.length / 2) || ciphertext.length < 32 || ciphertext.length % 2 ||
+    parseInt(N[0], 16) < 8 || a >= N
+  ) {
+    throw new TypeError("Malformed vault");
+  }
+}
+
+async function generatePrimes() {
+  const { privateKey } = await subtle.generateKey(
+    {
+      name: "RSA-OAEP",
+      modulusLength: N_BYTES * 8,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: "SHA-256",
+    },
+    true,
+    ["encrypt", "decrypt"],
+  );
+  const { p, q } = await subtle.exportKey("jwk", privateKey);
+  return [fromBase64Url(p), fromBase64Url(q)];
+}
+
+/** Encrypts plaintext (Uint8Array) so that opening it takes t sequential squarings. */
+export async function seal(plaintext, t) {
+  checkSquarings(t);
+  const [p, q] = await generatePrimes();
+  const N = p * q;
+  const phi = (p - 1n) * (q - 1n);
+
+  let a;
+  do a = toBigInt(random(N_BYTES)); while (a < 2n || a > N - 2n);
+  const b = modPow(a, modPow(2n, BigInt(t), phi), N);
+
+  const key = random(32);
+  const nonce = random(12);
+  const encrypted = await subtle.encrypt(
+    { name: "AES-GCM", iv: nonce }, await importKey(key, "encrypt"), plaintext,
+  );
+  return {
+    N: numberToHex(N),
+    a: numberToHex(a),
+    t,
+    Ck: toHex(await maskKey(key, b)),
+    nonce: toHex(nonce),
+    ciphertext: toHex(new Uint8Array(encrypted)),
+  };
+}
+
+/** Does the t squarings and returns the AES key. Blocks its thread, so call it in a worker. */
+export async function solve(vault) {
+  checkVault(vault);
+  const N = BigInt("0x" + vault.N);
+  let b = BigInt("0x" + vault.a);
+  for (let i = 0; i < vault.t; i++) b = (b * b) % N;
+  return maskKey(fromHex(vault.Ck), b);
+}
+
+/** Returns the plaintext, or rejects if the key is wrong or the vault was altered. */
+export async function decrypt(vault, key) {
+  checkVault(vault);
+  const plaintext = await subtle.decrypt(
+    { name: "AES-GCM", iv: fromHex(vault.nonce) },
+    await importKey(key, "decrypt"),
+    fromHex(vault.ciphertext),
+  );
+  return new Uint8Array(plaintext);
+}
